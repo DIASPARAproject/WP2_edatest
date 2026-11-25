@@ -5,6 +5,7 @@ load("calibration_dataset_delta_gamma_2020.Rdata")
 library(mgcv)
 library(dplyr)
 library(gratia)
+library(mvnfast)
 
 library(pbapply)
 
@@ -54,30 +55,98 @@ ddd <- ddd %>%
 ddg  <- ddg %>%
   filter(startsWith(as.character(emu), "FR") & year >=1990 &
            !as.character(emu) %in% c("FR_Rhin", "FR_Meus"))
-model_delta2 <- mgcv::gam(densCS>0 ~ s(year, by=as.factor(emu), k = 10)  + 
-                            emu +
-                            s(ef_wetted_area, k=5) +
-                            s(altitudem., k=5) +		
-                            s(dist_from_gibraltar_km, k=15) +
-                            s(hydraulicdensityperm2., k=6) +
-                            s(lddws, k=6)+
-                            ef_fishingmethod+
-                            s(cs_height_10_p., bs='tp', k=6)+
-                            s(distanceseakm.,bs='tp', k=6),
+# model_delta2 <- mgcv::gam(densCS>0 ~ s(year, by=as.factor(emu), k = 10)  + 
+#                             emu +
+#                             s(ef_wetted_area, k=5) +
+#                             s(altitudem., k=5) +		
+#                             s(dist_from_gibraltar_km, k=15) +
+#                             s(hydraulicdensityperm2., k=6) +
+#                             s(lddws, k=6)+
+#                             ef_fishingmethod+
+#                             s(cs_height_10_p., bs='tp', k=6)+
+#                             s(distanceseakm.,bs='tp', k=6),
+#                           family = binomial,
+#                           data=ddd,
+#                           ctrl=list(nthreads=8),
+#                           method="REML")
+
+library(tidyr)
+
+# load("dddd_2021.Rdata")
+# library(tidyr)
+# dddd <- (dddd %>%
+#            arrange(AIC)%>%
+#            dplyr::select(1,2,3,5,6)%>%
+#            unnest('cols'=c(gla))%>%
+#            dplyr::select(gammodel)%>%
+#            slice(1)%>%
+#            pull())[[1]] 
+# rm(dddd)
+
+model_delta2 <- mgcv::gam(densCS>0 ~ s(year, by = emu, k = 10) +
+                            emu + s(ef_wetted_area, k = 5) +
+                            s(altitudem., k = 5) +
+                            s(dist_from_gibraltar_km, k = 15) +
+                            s(hydraulicdensityperm2., k = 6) + 
+                            s(lddws, k = 6) + 
+                            ef_fishingmethod + 
+                            s(cs_height_10_p., bs = "tp", k = 6) +
+                            s(distanceseakm., bs = "tp", k = 6),
                           family = binomial,
                           data=ddd,
-                          ctrl=list(nthreads=8),
+                          ctrl=list(nthreads=8),samfrac=0.25,
                           method="REML")
 
 
-model_gamma2 <- mgcv::gam(densCS ~ s(year, by=emu, k = 6)  + 
-                            altitudem. * emu + 
-                            riverwidthm + emu + 
-                            te(cs_height_10_n., 
-                               distanceseakm., by = emu, k = c(5, 5)),	
+# model_gamma2 <- mgcv::gam(densCS ~ s(year, by=emu, k = 6)  + 
+#                             altitudem. * emu + 
+#                             riverwidthm + emu + 
+#                             te(cs_height_10_n., 
+#                                distanceseakm., by = emu, k = c(5, 5)),	
+#                           data=ddg,family = Gamma(link="log"),
+#                           ctrl=list(nthreads=8),samfrac=0.25,
+#                           method="REML")
+
+# load("dddg_2021.Rdata")
+# dddg <- (dddg %>%
+#           arrange(AIC)%>%
+#           dplyr::select(1,2,3,5,6)%>%
+#           unnest('cols'=c(gla))%>%
+#           dplyr::select(gammodel)%>%
+#           slice(1)%>%
+#           pull())[[1]] 
+# 
+# rm(dddg)
+# 
+
+model_gamma2 <- mgcv::gam(densCS ~ s(year, by = emu, k = 6) +
+                            s(distanceseakm., bs = "tp", k = 4) +
+                            s(altitudem., k = 4) +
+                            ti(altitudem., distanceseakm., k = 4) +
+                            ti(cs_height_10_p., distanceseakm., k = 4) + 
+                            ef_fishingmethod + 
+                            s(dist_from_gibraltar_km, k = 6) + 
+                            s(hydraulicdensityperm2., k = 4) +
+                            emu +
+                            s(cs_height_10_p., k = 6),	
                           data=ddg,family = Gamma(link="log"),
                           ctrl=list(nthreads=8),samfrac=0.25,
                           method="REML")
+
+
+getCI <- function(mod_bin, mod_gam, newdata, chol_bin, chol_gam, nsim = 1000){
+  X_bin <- model.matrix(mod_bin, newdata)
+  X_gam <- model.matrix(mod_gam, newdata)
+  
+  beta_bin_sim <- mvnfast::rmvn(nsim, mu = coef(mod_bin), sigma = chol_bin, ncores = 8, isChol = TRUE)
+  beta_gam_sim <- mvnfast::rmvn(nsim, mu = coef(mod_gam), sigma =chol_gam, ncores = 8, isChol = TRUE)
+  
+  p_sim <- mod_bin$family$linkinv(X_bin %*% t(beta_bin_sim))
+  mu_pos_sim <- mod_gam$family$linkinv(X_gam %*% t(beta_gam_sim))
+  mu_sim <- p_sim * mu_pos_sim
+  mu_sim
+  #apply(mu_sim, 1, quantile, probs = c(.025, .975))
+}
 
 
 
@@ -115,7 +184,7 @@ create_sampling_length <- function(nb){
     mutate(prop_ef_wetted=ef_wetted_area / wetted) %>%
     select(prop_ef_wetted) %>%
     pull()
-
+  
   network %>%
     group_by(emu) %>%
     mutate(classlength = as.integer(cut(distanceseam, 
@@ -136,8 +205,8 @@ create_sampling_length <- function(nb){
 }
 
 
-simulate_data <- function(nb=20, sampling_function=create_sampling_length,years = 1990:2018){
-  dataset <- do.call(bind_rows,lapply(years, function(y){
+simulate_data <- function(nb=20, sampling_function=create_sampling_length, years = 1990:2018, nsim = 1000){
+  dataset <- bind_rows(lapply(years, function(y){
     stations <- sampling_function(nb)
     stations$year <- y
     
@@ -157,72 +226,88 @@ simulate_data <- function(nb=20, sampling_function=create_sampling_length,years 
   dataset <- dataset %>%
     mutate(emu = factor(emu, levels=levels(model_delta2$model$emu)))
   
-  model_delta_bis <- mgcv::gam(densCS>0 ~ s(year, by=as.factor(emu), k = 10)  + 
-                                 emu +
-                                 s(ef_wetted_area, k=5) +
-                                 s(altitudem., k=5) +		
-                                 s(dist_from_gibraltar_km, k=15) +
-                                 s(hydraulicdensityperm2., k=6) +
-                                 s(lddws, k=6)+
-                                 s(cs_height_10_p., bs='tp', k=6)+
-                                 s(distanceseakm.,bs='tp', k=6),
+  # model_delta_bis <- mgcv::gam(densCS>0 ~ s(year, by=as.factor(emu), k = 10)  + 
+  #                                emu +
+  #                                s(ef_wetted_area, k=5) +
+  #                                s(altitudem., k=5) +		
+  #                                s(dist_from_gibraltar_km, k=15) +
+  #                                s(hydraulicdensityperm2., k=6) +
+  #                                s(lddws, k=6)+
+  #                                s(cs_height_10_p., bs='tp', k=6)+
+  #                                s(distanceseakm.,bs='tp', k=6),
+  #                              family = binomial,
+  #                              data=dataset,
+  #                              ctrl=list(nthreads=1),
+  #                              method="REML", start=coef(model_delta2)[!startsWith(names(coef(model_delta2)),"ef_fishing")])
+  # 
+  
+  model_delta_bis <- mgcv::gam(densCS>0 ~ s(year, by = emu, k = 10) +
+                                 emu + s(ef_wetted_area, k = 5) +
+                                 s(altitudem., k = 5) +
+                                 s(dist_from_gibraltar_km, k = 15) +
+                                 s(hydraulicdensityperm2., k = 6) + 
+                                 s(lddws, k = 6) + 
+                                 #ef_fishingmethod + 
+                                 s(cs_height_10_p., bs = "tp", k = 6) +
+                                 s(distanceseakm., bs = "tp", k = 6),
                                family = binomial,
                                data=dataset,
                                ctrl=list(nthreads=1),
                                method="REML", start=coef(model_delta2)[!startsWith(names(coef(model_delta2)),"ef_fishing")])
   
+  chol_bin <- chol(vcov(model_delta_bis))
   
-  model_gamma_bis <- mgcv::gam(densCS ~ s(year, by=as.factor(emu), k = 6)  + 
-                                 altitudem. * emu + 
-                                 riverwidthm + emu + 
-                                 te(cs_height_10_n., 
-                                    distanceseakm., by = as.factor(emu), k = c(5, 5)),	
+  # model_gamma_bis <- mgcv::gam(densCS ~ s(year, by=as.factor(emu), k = 6)  + 
+  #                                altitudem. * emu + 
+  #                                riverwidthm + emu + 
+  #                                te(cs_height_10_n., 
+  #                                   distanceseakm., by = as.factor(emu), k = c(5, 5)),	
+  #                              data=dataset %>% filter(densCS>0),family = Gamma(link="log"),
+  #                              ctrl=list(nthreads=1),
+  #                              method="REML", start=coef(model_gamma2))
+  # 
+  
+  model_gamma_bis <- mgcv::gam(densCS ~ s(year, by = emu, k = 6) +
+                                 s(distanceseakm., bs = "tp", k = 4) +
+                                 s(altitudem., k = 4) +
+                                 ti(altitudem., distanceseakm., k = 4) +
+                                 ti(cs_height_10_p., distanceseakm., k = 4) + 
+                                 #ef_fishingmethod + 
+                                 s(dist_from_gibraltar_km, k = 6) + 
+                                 s(hydraulicdensityperm2., k = 4) +
+                                 emu +
+                                 s(cs_height_10_p., k = 6),	
                                data=dataset %>% filter(densCS>0),family = Gamma(link="log"),
                                ctrl=list(nthreads=1),
-                               method="REML", start=coef(model_gamma2))
+                               method="REML", start=coef(model_gamma2)[!startsWith(names(coef(model_gamma2)),"ef_fishing")])
+  chol_gam <- chol(vcov(model_gamma_bis))
   
   nety0 <- network %>%
     mutate(year = min(years),
            ef_wetted_area = 600) 
   
-  ref <- nety0 %>%
-    group_by(emu) %>%
-    filter(idsegment == min(idsegment, na.rm=TRUE)) %>%
-    ungroup() %>%
-    mutate(reflogit = predict(model_delta_bis, newdata=., type="link"),
-           reflog = predict(model_gamma_bis, newdata=., type="link")) 
-  
-  nety0$gammalog=predict(model_gamma_bis, newdata=nety0,type="link")
-  nety0$deltalogit=predict(model_delta_bis,newdata=nety0,type="link")
-  nety0$gamma=model_gamma_bis$family$linkinv(nety0$gammalog)
-  nety0$delta=model_delta_bis$family$linkinv(nety0$deltalogit)
-  
-  
-  
-  biomass = do.call(bind_rows,lapply(years, function(y){
-    if (y == min(years)){
-      nety <- nety0
-    } else{
-      ref2 <- ref %>%
-        mutate(year = y) %>%
-        mutate(ylogit = predict(model_delta_bis, newdata=., type="link"),
-               ylog = predict(model_gamma_bis, newdata=., type="link")) %>%
-        mutate(offsetlogit=ylogit-reflogit,
-               offsetlog=ylog-reflog) %>%
-        select(emu,offsetlog,offsetlogit)
-      nety <- nety0 %>%
-        mutate(year=y) %>%
-        left_join(ref2, by=c("emu")) %>%
-        mutate(gamma = model_gamma_bis$family$linkinv(gammalog+offsetlog),
-               delta = model_delta_bis$family$linkinv(deltalogit+offsetlogit))
-    }
-    nety %>%
-      group_by(emu,year) %>%
-      summarize(B=sum(delta*gamma*lengthriverm * riverwidthm,na.rm = TRUE), .groups =  "keep") %>%
+  res <- bind_rows(lapply(years, function(ye){
+    print(ye)
+    nety0 <- nety0 |> mutate(year = ye)
+    pred <- getCI(model_delta_bis, model_gamma_bis, nety0, chol_bin, chol_gam, nsim)
+    pred <- pred * nety0$lengthriverm * nety0$riverwidthm
+    
+    res <- as.data.frame(pred) |>
+      mutate(emu = nety0$emu) |>
+      group_by(emu)|>
+      summarise(across(everything(), sum)) |>
       ungroup()
+    res2 <- t(apply(as.matrix(res[, -1]),
+                    1,
+                    function(x) quantile(x, c(0.025,.05, .1,.25,.5, .75, .9, .95,0.975)))) |>
+      as.data.frame() |>
+      setNames(c("q2.5", "q5","q10","q25","q50","q75", "q90", "q95","q97.5")) |>
+      mutate(emu = res$emu,
+             year = ye)
+    res2
   }))
   rm("dataset")
-  biomass
+  res
 }
 library(parallel)
 comb=expand.grid(nb=c(20,40,60,80,100),
@@ -231,7 +316,7 @@ comb=expand.grid(nb=c(20,40,60,80,100),
 
 debut=Sys.time()
 
-results = pblapply(seq_len(nrow(comb)),function(r) {
+results = parallel::mclapply(seq_len(nrow(comb)), function(r) {
   nb <- comb$nb[r]
   fs <- comb$f[r]
   i <- comb$iter[r]
@@ -258,8 +343,8 @@ results = pblapply(seq_len(nrow(comb)),function(r) {
               col.names = TRUE)
   
   return(res)
-  
-})
+
+}, mc.cores = parallel::detectCores() - 1)
 end=Sys.time()
 
 
@@ -278,7 +363,6 @@ library(sf)
 library(rnaturalearth)
 library(rnaturalearthdata)
 allsegments <- read.table("segment_centroids.csv", header = TRUE, sep = ";")
-
 
 get_maps <- function(stations){
   deltadata <- runif(nrow(stations)) <= predict(model_delta2, newdata=stations,
@@ -307,7 +391,7 @@ get_maps <- function(stations){
                                               col = densCS)) +
     scale_colour_viridis_c("simulated density") +
     coord_sf(xlim = c(-8, 10),
-                    ylim = c(40, 52)) +
+             ylim = c(40, 52)) +
     xlab("") +
     ylab("") +
     theme_bw()
