@@ -134,12 +134,12 @@ model_gamma2 <- mgcv::gam(densCS ~ s(year, by = emu, k = 6) +
                           method="REML")
 
 
-getCI <- function(mod_bin, mod_gam, newdata, chol_bin, chol_gam, nsim = 1000){
+getCI <- function(mod_bin, mod_gam, newdata, chol_bin, chol_gam){
   X_bin <- model.matrix(mod_bin, newdata)
   X_gam <- model.matrix(mod_gam, newdata)
   
-  beta_bin_sim <- mvnfast::rmvn(nsim, mu = coef(mod_bin), sigma = chol_bin, ncores = 8, isChol = TRUE)
-  beta_gam_sim <- mvnfast::rmvn(nsim, mu = coef(mod_gam), sigma =chol_gam, ncores = 8, isChol = TRUE)
+  beta_bin_sim <- mvnfast::rmvn(500, mu = coef(mod_bin), sigma = chol_bin, ncores = 8, isChol = TRUE)
+  beta_gam_sim <- mvnfast::rmvn(500, mu = coef(mod_gam), sigma =chol_gam, ncores = 8, isChol = TRUE)
   
   p_sim <- mod_bin$family$linkinv(X_bin %*% t(beta_bin_sim))
   mu_pos_sim <- mod_gam$family$linkinv(X_gam %*% t(beta_gam_sim))
@@ -205,7 +205,7 @@ create_sampling_length <- function(nb){
 }
 
 
-simulate_data <- function(nb=20, sampling_function=create_sampling_length, years = 1990:2018, nsim = 1000){
+simulate_data <- function(nb=20, sampling_function=create_sampling_length,years = 1990:2018){
   dataset <- bind_rows(lapply(years, function(y){
     stations <- sampling_function(nb)
     stations$year <- y
@@ -252,7 +252,7 @@ simulate_data <- function(nb=20, sampling_function=create_sampling_length, years
                                  s(distanceseakm., bs = "tp", k = 6),
                                family = binomial,
                                data=dataset,
-                               ctrl=list(nthreads=1),
+                               ctrl=list(nthreads=8),
                                method="REML", start=coef(model_delta2)[!startsWith(names(coef(model_delta2)),"ef_fishing")])
   
   chol_bin <- chol(vcov(model_delta_bis))
@@ -278,7 +278,7 @@ simulate_data <- function(nb=20, sampling_function=create_sampling_length, years
                                  emu +
                                  s(cs_height_10_p., k = 6),	
                                data=dataset %>% filter(densCS>0),family = Gamma(link="log"),
-                               ctrl=list(nthreads=1),
+                               ctrl=list(nthreads=8),
                                method="REML", start=coef(model_gamma2)[!startsWith(names(coef(model_gamma2)),"ef_fishing")])
   chol_gam <- chol(vcov(model_gamma_bis))
   
@@ -289,7 +289,7 @@ simulate_data <- function(nb=20, sampling_function=create_sampling_length, years
   res <- bind_rows(lapply(years, function(ye){
     print(ye)
     nety0 <- nety0 |> mutate(year = ye)
-    pred <- getCI(model_delta_bis, model_gamma_bis, nety0, chol_bin, chol_gam, nsim)
+    pred <- getCI(model_delta_bis, model_gamma_bis, nety0, chol_bin, chol_gam)
     pred <- pred * nety0$lengthriverm * nety0$riverwidthm
     
     res <- as.data.frame(pred) |>
@@ -316,7 +316,7 @@ comb=expand.grid(nb=c(20,40,60,80,100),
 
 debut=Sys.time()
 
-results = parallel::mclapply(seq_len(nrow(comb)), function(r) {
+results = pblapply(seq_len(nrow(comb)),function(r) {
   nb <- comb$nb[r]
   fs <- comb$f[r]
   i <- comb$iter[r]
@@ -343,8 +343,8 @@ results = parallel::mclapply(seq_len(nrow(comb)), function(r) {
               col.names = TRUE)
   
   return(res)
-
-}, mc.cores = parallel::detectCores() - 1)
+  
+})
 end=Sys.time()
 
 
