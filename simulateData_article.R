@@ -17,15 +17,17 @@ network <- rn_rna %>%
            !is.na(riverwidthm) & !is.na(cs_height_10_n) & !is.na(cs_height_10_p) &
            !is.na(distanceseakm.) & !is.na(altitudem.) & !is.na(lengthriverm) &
            !is.na(lddws) & !is.na(hydraulicdensityperm2.) & !is.na(dist_from_gibraltar_km)) %>%
-  select(-all_of(c("gamma","delta","density")))
+  select(-all_of(c("gamma","delta","density"))) 
 rm("rn_rna")
 
 
-allsegments <- read.table("segment_centroids.csv", header = TRUE, sep = ";")
+allsegments <- read.table("segment_centroids.csv", header = TRUE, sep = ";") |>
+  rename(c("X" = "x", "Y" = "y"))
 
 network <- network |> 
   left_join(allsegments, by = "idsegment") |>
-  filter(!(x>8.19&y<44)) # remove corsica
+  filter(!(X>8.19&Y<44)) |># remove corsica
+  filter(idsegment != "FR30030") #this segment is far away and as incorrect attributes
 
 set.seed(1)
 
@@ -94,7 +96,7 @@ model_delta2 <- mgcv::gam(densCS>0 ~ s(year, by = emu, k = 10) +
                             s(distanceseakm., bs = "tp", k = 6),
                           family = binomial,
                           data=ddd,
-                          ctrl=list(nthreads=8),samfrac=0.25,
+                          ctrl=list(nthreads=12),samfrac=0.25,
                           method="REML")
 
 
@@ -130,19 +132,45 @@ model_gamma2 <- mgcv::gam(densCS ~ s(year, by = emu, k = 6) +
                             emu +
                             s(cs_height_10_p., k = 6),	
                           data=ddg,family = Gamma(link="log"),
-                          ctrl=list(nthreads=8),samfrac=0.25,
+                          ctrl=list(nthreads=12),samfrac=0.25,
                           method="REML")
 
 
-getCI <- function(mod_bin, mod_gam, newdata, chol_bin, chol_gam){
-  X_bin <- model.matrix(mod_bin, newdata)
-  X_gam <- model.matrix(mod_gam, newdata)
+getCI <- function(mod_bin, mod_gam, newdata, chol_bin, chol_gam, beta_bin_sim, beta_gam_sim, 
+                  #n_cores, cl, 
+                  X_bin, X_gam, needupdate){
+  library(parallel)
   
-  beta_bin_sim <- mvnfast::rmvn(500, mu = coef(mod_bin), sigma = chol_bin, ncores = 8, isChol = TRUE)
-  beta_gam_sim <- mvnfast::rmvn(500, mu = coef(mod_gam), sigma =chol_gam, ncores = 8, isChol = TRUE)
+  if (needupdate){
+    terms_names_bin <- names(summary(mod_bin)$chi.sq)
+    year_term_bin <- grep("year", terms_names_bin)
+    pattern_bin <- paste0("^(", paste(Hmisc::escapeRegex(terms_names_bin[year_term_bin]), collapse = "|"), ")")        
+    
+    terms_names_gam <- names(summary(mod_gam)$chi.sq)
+    year_term_gam <- grep("year", terms_names_gam)
+    pattern_gam <- paste0("^(", paste(Hmisc::escapeRegex(terms_names_bin[year_term_gam]), collapse = "|"), ")")        
+    
+    
+    # Découper newdata en autant de blocs que de cœurs
+#    idx_split <- split(seq_len(nrow(newdata)), cut(seq_len(nrow(newdata)), n_cores, labels = FALSE))
+    
+    X_bin2 <- #do.call(rbind, parLapply(cl, idx_split, function(idx) {
+      predict(mod_bin, newdata = newdata,#[idx, , drop = FALSE],
+              type = "lpmatrix", newdata.guaranteed = TRUE, terms = terms_names_bin[year_term_bin])
+    #}))
+    
+    X_gam2 <- #do.call(rbind, parLapply(cl, idx_split, function(idx) {
+      predict(mod_gam, newdata = newdata,#[idx, , drop = FALSE],
+              type = "lpmatrix", newdata.guaranteed = TRUE, terms = terms_names_gam[year_term_gam])
+    #}))
+    
+    X_bin[ , grep(pattern_bin, colnames(X_bin))] <- X_bin2[, grep(pattern_bin, colnames(X_bin2))]
+    X_gam[ , grep(pattern_gam, colnames(X_gam))] <- X_gam2[, grep(pattern_gam, colnames(X_gam2))]
+    
+  }
   
-  p_sim <- mod_bin$family$linkinv(X_bin %*% t(beta_bin_sim))
-  mu_pos_sim <- mod_gam$family$linkinv(X_gam %*% t(beta_gam_sim))
+  p_sim <- mod_bin$family$linkinv(tcrossprod(X_bin, beta_bin_sim))
+  mu_pos_sim <- mod_gam$family$linkinv(tcrossprod(X_gam, beta_gam_sim))
   mu_sim <- p_sim * mu_pos_sim
   mu_sim
   #apply(mu_sim, 1, quantile, probs = c(.025, .975))
@@ -206,6 +234,7 @@ create_sampling_length <- function(nb){
 
 
 simulate_data <- function(nb=20, sampling_function=create_sampling_length,years = 1990:2018){
+  gc()
   dataset <- bind_rows(lapply(years, function(y){
     stations <- sampling_function(nb)
     stations$year <- y
@@ -217,6 +246,7 @@ simulate_data <- function(nb=20, sampling_function=create_sampling_length,years 
     scale <- model_gamma2[["scale"]]
     
     gammadata <- sim_dist(mu = predict(model_gamma2, newdata=stations, type = "response"),
+                          wt= 1,
                           scale = scale)
     
     simulated_data <- cbind.data.frame(stations,
@@ -252,10 +282,9 @@ simulate_data <- function(nb=20, sampling_function=create_sampling_length,years 
                                  s(distanceseakm., bs = "tp", k = 6),
                                family = binomial,
                                data=dataset,
-                               ctrl=list(nthreads=8),
+                               ctrl=list(nthreads=12),
                                method="REML", start=coef(model_delta2)[!startsWith(names(coef(model_delta2)),"ef_fishing")])
   
-  chol_bin <- chol(vcov(model_delta_bis))
   
   # model_gamma_bis <- mgcv::gam(densCS ~ s(year, by=as.factor(emu), k = 6)  + 
   #                                altitudem. * emu + 
@@ -278,34 +307,61 @@ simulate_data <- function(nb=20, sampling_function=create_sampling_length,years 
                                  emu +
                                  s(cs_height_10_p., k = 6),	
                                data=dataset %>% filter(densCS>0),family = Gamma(link="log"),
-                               ctrl=list(nthreads=8),
-                               method="REML", start=coef(model_gamma2)[!startsWith(names(coef(model_gamma2)),"ef_fishing")])
+                               ctrl=list(nthreads=12),
+                               method="REML")
+  
+  
+  chol_bin <- chol(vcov(model_delta_bis))
+  
   chol_gam <- chol(vcov(model_gamma_bis))
   
-  nety0 <- network %>%
-    mutate(year = min(years),
-           ef_wetted_area = 600) 
   
+  beta_bin_sim <- mvnfast::rmvn(500, mu = coef(model_delta_bis), sigma = chol_bin, isChol = TRUE, ncores = 8)
+  beta_gam_sim <- mvnfast::rmvn(500, mu = coef(model_gamma_bis), sigma =chol_gam, isChol = TRUE, ncores = 8)
+  
+  
+  nety0 <- network %>%
+    mutate(ef_wetted_area = 600,
+           year = min(years))
+  
+#  n_cores = 12
+#  cl <- makeCluster(n_cores, "FORK")
+  
+#  idx_split <- split(seq_len(nrow(nety0)), cut(seq_len(nrow(nety0)), n_cores, labels = FALSE))
+  
+  X_bin <- #do.call(rbind, parLapply(cl, idx_split, function(idx) {
+    predict(model_delta_bis, newdata = nety0,#[idx, , drop = FALSE],
+            type = "lpmatrix", newdata.guaranteed = TRUE)
+  #}))
+  
+  X_gam <- #do.call(rbind, parLapply(cl, idx_split, function(idx) {
+    predict(model_gamma_bis, newdata = nety0,#[idx, , drop = FALSE],
+            type = "lpmatrix", newdata.guaranteed = TRUE)
+  #}))
+  
+  
+
   res <- bind_rows(lapply(years, function(ye){
+    gc()
     print(ye)
     nety0 <- nety0 |> mutate(year = ye)
-    pred <- getCI(model_delta_bis, model_gamma_bis, nety0, chol_bin, chol_gam)
+    pred <- getCI(model_delta_bis, model_gamma_bis, nety0, chol_bin, chol_gam, beta_bin_sim, beta_gam_sim, 
+                  #n_cores, cl, 
+                  X_bin, X_gam, ye != min(years))
     pred <- pred * nety0$lengthriverm * nety0$riverwidthm
     
-    res <- as.data.frame(pred) |>
-      mutate(emu = nety0$emu) |>
-      group_by(emu)|>
-      summarise(across(everything(), sum)) |>
-      ungroup()
-    res2 <- t(apply(as.matrix(res[, -1]),
+    res <- rowsum(pred, group = nety0$emu)
+    
+    res2 <- t(apply(res,
                     1,
                     function(x) quantile(x, c(0.025,.05, .1,.25,.5, .75, .9, .95,0.975)))) |>
       as.data.frame() |>
       setNames(c("q2.5", "q5","q10","q25","q50","q75", "q90", "q95","q97.5")) |>
-      mutate(emu = res$emu,
+      mutate(emu = rownames(res),
              year = ye)
     res2
   }))
+#  stopCluster(cl)
   rm("dataset")
   res
 }
@@ -317,12 +373,11 @@ comb=expand.grid(nb=c(20,40,60,80,100),
 debut=Sys.time()
 
 results = pblapply(seq_len(nrow(comb)),function(r) {
+  gc()
   nb <- comb$nb[r]
   fs <- comb$f[r]
   i <- comb$iter[r]
-  print(paste("comb", nb, fs))
-  
-  print(paste("comb", nb, fs,i))
+#  print(paste("comb", nb, fs,i))
   tryCatch({
     res <- simulate_data(nb, get(as.character(fs)), 1990:2018)
     res <- res %>%

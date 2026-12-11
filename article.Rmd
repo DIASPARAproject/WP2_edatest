@@ -1,149 +1,624 @@
 ---
 title: "Calibrating the minimal number of electrofishing operations required to fit EDA"
-author: 
-  - name: DROUINEAU Hilaire
-    affiliations:
-      - name: INRAE, UR EABX, France
-  - name: BRIAND Cédric
-    affiliations:
-      - name: Eaux & Vilaine, France
-filters:
-  - authors-block
-format:
-  docx:
-    reference-doc: report_model.dotx
-editor: source
-execture:
-  echo: false
+documentclass: article
+link-citations: true
+author:
+  - Hilaire DROUINEAU:
+      email: hilaire.drouineau@inrae.fr
+      institute: [inrae]
+      correspondence: true
+  - Viktor THUNELL:
+      institute: [slu]
+  - Cédric BRIAND:
+      institute: [IAV]
+  - Rebecca WHITLOCK:
+      institute: [slu]
+  - Jan-Dag POHLMANN:
+    institute: [thunen]
+institute:
+  - inrae: INRAE, UR EABX, 50 avenue de Verdun, 33612 Cestas Cedex, France
+  - slu: SLU
+  - IAV: Eaux & Vilaine, bd de Bretagne, La Roche Bernard 56130, France
+  - thunen: Thünen Institute of Fisheries Ecology, Federal Research Institute for Rural Areas, Forestry and Fisheries, 27572, Bremerhaven, Germany
+
+
+output: 
+  officedown::rdocx_document:
+    reference_docx: template.docx
+    pandoc_args:
+      - '--lua-filter=scholarly-metadata.lua'
+      - '--lua-filter=author-info-blocks.lua'
+bibliography: references.bib
+number-sections: true
+csl: "progress-in-oceanography.csl"
+editor_options: 
+  chunk_output_type: inline
+  markdown: 
+    wrap: 72
 bibliography: references.bib
 ---
 
+```{r setup, include = FALSE}
+library(ggplot2)
+library(officer)
+library(dplyr)
+library(tidyr)
+library(flextable)
+
+
+knitr::opts_chunk$set(echo = FALSE,
+                      warning = FALSE,
+                      message = FALSE,
+                      error = FALSE)
+
+runs_tab <- list(
+  ftext("Table ", prop = officer::fp_text(bold = TRUE)),
+  run_autonum(seq_id = "tab", pre_label = "",
+              post_label = "", prop = officer::fp_text(bold = TRUE))
+)
+
+
+
+runs_eq <- list(
+  run_autonum(seq_id = "eq", pre_label = "",
+              post_label = "", prop = officer::fp_text(bold = FALSE))
+)
+
+runs_tab_supp <- list(
+  ftext("Table S", prop = officer::fp_text(bold = TRUE)),
+  run_autonum(seq_id = "tabs", pre_label = "", 
+              post_label = "", prop = officer::fp_text(bold = TRUE))
+)
+
+
+runs_fig <- list(
+  ftext("Fig. ", prop = officer::fp_text(bold = TRUE)),
+  run_autonum(seq_id = "fig", pre_label = "",
+              post_label = "", prop = officer::fp_text(bold = TRUE))
+)
+
+runs_fig_supp <- list(
+  ftext("Fig. S", prop = officer::fp_text(bold = TRUE)),
+  run_autonum(seq_id = "figs", pre_label = "",
+              post_label = "", prop = officer::fp_text(bold = TRUE))
+)
+
+```
+
 # Introduction
 
-Electrofishing is a non lethal sampling method widely used to collect and monitor fishes in rivers [@bohlin1989]. It allows to monitor various parameters, including biometry (e.g. length, weight), but also to provide estimates of local abundances. Indeed, various estimators have been developed to estimate the density of fishes, such as the widely used Carle and Strubb estimator [@carle1978].
+Effective environmental monitoring is essential for assessing ecosystem
+status and tracking biodiversity changes. This need becomes even more
+pressing at the global scale, where systematic monitoring is required to
+detect anthropogenic impacts and to guide management actions
+[@bailey1991; @brown2016]. Across Europe, several monitoring networks
+have been established to organise and harmonise data collection. The EU
+Data Collection Framework (Regulation (EU) 2017/1004) coordinates a
+substantial portion of fisheries data gathering [@dorner2018a;
+@various2020]. Within the DCF, regional and national work plans define
+procedures, methods, and quality‑assurance/quality‑control protocols for
+the collection and processing of data across member states.
 
-For the European eel, the Eel Density Analysis (EDA) model [@briand2018] uses electrofishing data to estimate overall eel standing stock biomass at the scales of river units, Eel Management Units and countries. This is a critical step to subsequently estimate silver eel escapement, a key parameter of the Eel Regulation (Council Regulation (EC) No 1100/2007) [@ices2022c]. EDA is similar to a species distribution model [@guisan2000]: it uses local observations of abundance from electrofishing data and extrapolate them abundance on all river network reaches using a statistical model that includes a set of environmental and anthropogenic covariates. More precisely, the model is based on two generalised additive models (GAM) following a delta approach [@stefansson1996]:
+The quality of a monitoring programme depends on the suitability of the
+sampling design, that is, on how sampling effort is distributed across
+the statistical population or area to be surveyed [@cochran1977]. Random
+sampling surveys are among the most widely used approaches; they
+allocate sampling effort randomly across the study population or area.
+This completely random allocation can be refined to accommodate
+heterogeneity within the population. For example, stratified sampling
+first divides the population or area into groups (strata) based on a
+priori knowledge, then distributes sampling effort among strata before
+allocating it randomly within each stratum [@bunce1983]. This strategy
+has proved especially relevant in the presence of environmental
+heterogeneity [@vilas2025; @metzger2013].
 
--   a first submodel predicts the probability of presence of eel in a given station, so-called delta model
--   a second submodel predicts the density provided eels are present, so called gamma-model.
+A second critical aspect is the sampling effort, or sample size.
+Increasing effort generally improves the accuracy of estimates, but it
+also raises costs [@kermorvant2026]. For instance, @theis2025
+demonstrated that the precision of an electrofishing survey rises with
+the number of operations, yet the gain diminishes after a certain
+threshold. Consequently, regulations often specify sampling‑size
+targets. The recent Implementing Regulation (EU) 2026/1932 introduces
+“matrices” that prescribe the number of samples required to obtain a
+reliable weight estimates of total fishery product landings; these
+matrices were derived from a statistical analysis performed by
+@zotero-item-15762. The analysis employed the Cochran formula
+[@cochran1977], a widely used method for estimating the sample size
+needed to achieve a desired precision given the size of the surveyed
+statistical population and the variability of the population.
 
-The product of those two submodels provides an estimation of the abundance in each reach of the river network.
+This question is all the more interesting for monitoring the abundance
+of the European eel, a catadromous species that spends its growth phase
+in continental waters from Norway to northern Africa [@tesch2003]. After
+a long drift across the Atlantic, larvae metamorphose into glass eels on
+the continental shelf, enter coastal and inland waters, and gradually
+become pigmented [@briand2025d; @tesch2003]. They then develop into
+yellow eels, remain in freshwater for several years, and finally
+metamorphose into silver eels that initiate a seaward migration to the
+Sargasso Sea for reproduction [@bruijs2009; @righton2016; @wright2022].
+Despite its broad distribution, the species is panmictic, forming a
+single biological population [@als2011]. Given its critical conservation
+status [@ices2025; @pike2020], the European Union adopted Council
+Regulation (EC) No 1100/2007 (the “Eel Regulation”), which establishes
+measures to promote stock recovery. The regulation requires each Member
+State to implement an adequate monitoring system to verify progress
+toward the target of “a reduction of anthropogenic mortalities
+sufficient to permit, with high probability, the escapement to the sea
+of at least 40 %.” Here, escapement refers to the abundance of silver
+eels, the final continental stage that leaves inland waters to reproduce
+[@bruijs2009; @tesch2003]. Member States periodically report on their
+progress to the European Union [@ices2025; @ices2022c; @ices2018a;
+@ices2013a]. However, @ices2025 noted that the data and methods used to
+monitor silver‑eel escapement vary among, and often within, countries,
+hampering an accurate assessment of the species. More generally, the
+lack of coordinated data collection across the species’ distribution
+range impedes sustainable management [@mukherjee2026; @dekker2016;
+@diaz2025].
 
-The EDA model has been applied in France, Spain and Portugal during the Sudoang Interreg project [@mateo], demonstrating that it was possible to apply this model and to provide consistent escapement indicators over several European countries. Given that electrofishing sampling is widely used and given the flexibility of the model, EDA was considered as a relevant tool by ICES SGIPEE [@ices2010a] and was promoted by the recent WKSMEEL workshop [@ices2023c] as a suitable tool to achieve an harmonized estimate of eel biomass at the EU scale. It was used by Spain (at least some regions) and France to report to EU about the progress of their eel management plans [@ices2022c].
+Although methods for estimating eel escapement differ among countries,
+most rely at least partially on data from yellow eels to parameterise
+key aspects of population dynamics (e.g., growth, survival) or to
+monitor abundance [@ices2022d]. Among the available approaches, the Eel
+Density Analysis model [EDA - @briand2018] was endorsed by ICES Study
+Group on International Post-Evaluation on Eels [@ices2010a] and promoted
+at the Workshop on the Development of a Spatial Database and Model for
+Eels [@ices2023c] and the Workshop on the Future of Eel Advice
+[@ices2021] as a suitable tool for producing a harmonised estimate of
+eel biomass at the population scale. The model is based on
+electrofishing, a non‑lethal sampling technique widely employed for
+collecting and monitoring riverine fish communities [@bohlin1989].
+Electrofishing is used to provide information on a range of parameters,
+including biometry (e.g., length, weight) and on local abundance.
+Indeed, several density estimators have been developed for
+electrofishing data, one of the the most widely used being the Carle and
+Strub estimator [@carle1978].
 
-However, while electrofishing sampling is widely applied, it is collected through different frameworks (e.g. WFD, DCF, local monitoring) and data are widespread across different databases. Moreover, there is now clear estimates of the sampling effort (number of electrofishing operation per year) that would be required to ensure reliable estimate with EDA. In this context, we carry out a simulation/reestimation exercice, simulation surrogate datasets and checking of different sizes and checking whether EDA was able to provide reliable estimates. This was used to estimate the minimum number of fishing operations that would be required to estimate total abundance per year and EMU in a country. This simulation approach proves to be a natural and relevant approach to validate statistical properties of models in ecology [@direnzo2023].
+Basically, EDA uses electrofishing data to derive total eel
+standing‑stock abundance at three hierarchical scales: individual river
+reaches, Eel Management Units (EMUs, a large river district for which a
+Member State has implemented a specific Eel Management Plan), and entire
+countries. This estimate can then be used to derive estimates of the
+silver‑eel escapement, as prescribed in the Eel Regulation (Council
+Regulation (EC) No 1100/2007) [@ices2022c]. The EDA approach is
+analogous to a species‑distribution model [@guisan2000]; it uses local
+abundance observations from electrofishing surveys and extrapolates them
+to the whole river network by fitting a statistical model that
+incorporates a suite of environmental and anthropogenic covariates.
+
+The EDA model has been applied in France, Spain, and Portugal within the
+Sudoang Interreg project [@mateo], demonstrating that consistent
+escapement indicators can be generated across multiple European
+countries. Spain (in several regions) and France have already used the
+model to report progress on their eel management plans to the EU
+[@ices2022c].
+
+Although electrofishing is widely employed, the data are gathered
+through various frameworks (e.g., the Water Framework Directive, the
+Data Collection Framework, and local monitoring programmes) and are
+stored in multiple databases. Furthermore, clear guidance on the
+sampling effort, i.e., the number of electrofishing operations per year,
+needed to obtain reliable EDA estimates is lacking. To address this, we
+performed a simulation‑re‑estimation study: we generated surrogate
+datasets of varying sizes and examined whether the EDA model coulg
+produce accurate abundance estimates. This simulation‑based approach is
+a well‑established method for validating the statistical properties of
+ecological models [@direnzo2023] and for optimising sampling designs
+[@kermorvant2026].
 
 # Material and Methods
 
-The approach is summarized in Figure @fig-schema.
+The approach is summarized in `r run_reference("fig-approach")`.
 
 ## Control experiment: the reference EDA model
 
-To check the minimal number of fishing operations data that would be required to have reliable estimators of biomass per year and EMU, we used the EDA model fitted during the Sudoang project [@mateo], that was just modified to estimate a trend per EMU instead of a trend per ecoregion. Moreover, we restriced the exercice to the French EMUs "FR_Rhon" "FR_Garo" "FR_Loir" "FR_Adou" "FR_Bret" "FR_Sein" "FR_Arto", since data were too scarce in other EMUs and EDA estimates were too noisy in other EMUs. More precisely, we used the fitted delta and gamma submodels to have an estimation of the abundance per year and EMU in France over the period 1990-2018. Those estimations were used as a reference.
+To check the minimal number of fishing operations data that would be
+required to have reliable estimators of biomass per year and EMU, we
+used the EDA model and the dataset implemented during the Sudoang
+project [@mateo2021; @mateo2026; @briand2022]. As explained in
+introduction, the EDA model is a species distribution model which
+predicts the density of eel in each reach of the hydrographic network
+based on abundance data collected through electrofishing. Contrary to
+species distribution model in marine ecoystems in which habitats are
+"distributed in two dimensions", EDA is specifically suited for the
+dendritic nature of river networks, accounting for the topology and
+tree-like natures of those habitats. The model is based on two
+generalised additive models (GAM) following a delta approach
+[@stefansson1996]:
+
+- a first submodel (GAM with binomial distribution and logit link)
+  predicts the probability of presence of eel in a given station,
+  so-called delta model, with the formula :
+
+$$
+\begin{align}
+Y>0 \sim & s(year, by = region, k = 10) + \\
+&region + \\
+&s(ef\_wetted\_area, k = 5) +\\
+& s(altitudem, k = 5) +\\
+& s(dist\_from\_gibraltar\_km, k = 15) + \\
+& s(hydraulicdensityperm2, by = country, k = 6) +\\
+& s(lddws, k = 6) +\\
+& ef\_fishingmethod +\\
+& s(cs_height_10_p., bs = "tp", k = 6) +\\
+& s(distanceseakm, bs = "tp", k = 6) +\\
+& country
+\end{align}
+$$
+
+- a second submodel predicts the density provided eels are present, so
+  called gamma-model (GAM with gamma distribution and log link).
+
+$$
+\begin{align}
+Y \sim & s(year, by = region, k = 6) +\\
+& s(distanceseakm, bs = "tp", k = 4) + \\
+& s(altitudem, k = 4) +\\
+&  ti(altitudem, distanceseakm., k = 4) +\\
+&  ti(cs\_height\_10\_p., distanceseakm, k = 4) + \\
+& ef\_fishingmethod + s(dist\_from\_gibraltar_km, k = 6) + \\
+& s(hydraulicdensityperm2, by= country, k = 4) + \\
+& region +\\
+&  s(cs\_height\_10\_p, k = 6)
+\end{align}
+$$
+
+with:
+
+- Y the density of eels
+
+- year: the year of the fishing operation
+
+- region: the spatial unit
+
+- distanceseakm: the hydrophic distance between the sampling operation
+  and the sea
+
+- altitudem: the altitude of the sampling operation
+
+- dist_from_gribraltar_km: the costaline distance between the river
+  basin sea outlet and the Gibraltar strait
+
+- ef_wetted_area: electrofishing station surface
+
+- hydraulicdensityperm2: the hydraulic density in number of segments per
+  surface area for the downstream basin which quantifies the
+  ramification of a hydraulic river network [@horton1932]
+
+- country: the country (France, Spain or Portugal) in which the
+  electrofishing operation took place
+
+- lddws: Wetted surface including both stream area and additional
+  waterbodies water surface divided by the surface of basin, for river
+  segments located at a similar or lesser distance to the sea
+
+- ef_fishingmethod: protocol of the electrofishing operation
+
+- cs_height_10_p: cumulated height of dam between the sea and the
+  electrofishing station
+
+A database including available electrofishing data, the structure of the
+hydrographic network and related attributes and data on dam was built up
+during the Sudoang project to fit the model [@mateo2026].
+
+Once fitted on the electrofishing data, the two models are used to
+predict the probability of presence $\bar p_{i,year}$ and the density in
+case of presence $\bar d_{i,year}$ for each reach $i$ of the network and
+$year$ (from 1990 to 2018) of the study and the total abundance of eel
+in a region is:
+
+$$\bar N_{region,year}=\sum_{i \in region} \left( \bar p_{i,year} \cdot \bar d_{i,year} \cdot surface_i \right)$$
+
+Initially, when applied to France [@briand2015; @briand2018], the model
+was applied at the EMU scale (i.e. $region$ referred to EMUs), to derive
+temporal trends per EMU, consistently with the idea that management
+operate at this scale and can influence trends in abundance, as well as
+the objective of reporting the progress of EMP at this spatial scale.
+However, during the Sudoang project, the numbers of available
+electrofishing operations were too limited in some Spanish and
+Portuguese EMUs and the model was applied to a coarser spatial scale
+called ecoregion.
+
+Moreover, we restriced the exercice to the French EMUs "FR_Rhon"
+"FR_Garo" "FR_Loir" "FR_Adou" "FR_Bret" "FR_Sein" "FR_Arto", since data
+were too scarce in other EMUs and EDA estimates were too noisy in other
+EMUs. More precisely, we used the fitted delta and gamma submodels to
+have an estimation of the abundance per year and EMU in France over the
+period 1990-2018. This selection produces a dataset with
+`r nrow(model_delta2$model)` electrofishing operations (including
+`r nrow(model_gamma2$model)` operations in which eel was present) and a
+river network composed of `r nrow(network)` reaches.
+
+The estimated abundance $\bar N_{region,year}$ for the 6 EMUs and 19
+years and the two GAMs models were used as baselines.
 
 ## Generation of surrogate data
 
-Once fitted to the reference dataset, the two statistical submodels were also used to simulate surrogate observations that consisted in noisy electrofishing observations each year over the period 1990-2018 in a random subset of reaches of the French hydrographic network. For example, the reference delta and gamma submodels were used to simulate electrofishing data in 20 randomly picked reaches in each EMU each year from 1990-2018, providing a surrogate dataset of `r (2018-1989)*20*7` datapoints (`r 2018-1989` years x 20 electrofishing data x 7 EMUs). Then, EDA was fitted on this surrogate dataset and was used to estimate surrogate estimators of abundance per year and EMU.
+Once fitted to the baseline dataset, the two statistical submodels were
+used to simulate surrogate datasets. Those surrogate datasets consisted
+in a set of noisy electrofishing observations each year and EMU over the
+period in a random subset of reaches.
+
+For example, the reference delta and gamma submodels were used to
+simulate electrofishing data in 20 randomly picked reaches in each EMU
+each year from the study period, providing a surrogate dataset of
+`r (2018-1989)*20*7` datapoints (`r 2018-1989` years x 20 electrofishing
+data x 7 EMUs). The simulation was made by first predicting the expected
+probabiliby and density in the considered reach, assuming a complete
+eletrofishing operation ( $ef\_fishingmethod$ ) and stations of 600m^2^
+each (average value in the dataset), and then by drawing a random number
+from the models' response distributions using that mean and the
+estimated scale/dispersion parameter (for the delta model, we draw a
+random number between 0 and 1 compared the value to the mean).
+
+Then, EDA was fitted on this surrogate dataset and used to predict
+presence and density in each reach. To account for the uncertainty in
+GAM parameters' estimates, we carried out a bootstrap for each reach and
+for the two GAMs (1000 replicates each) using the covariance matrix of
+parameters estimates. We then used those bootstraps of densities per
+reach to get predictions of abundance per EMU and year, and associated
+quantiles 2.5 %, 10 %, 50 %, 90 %, 97.5 %.
 
 ```{r}
-#| label: fig-schema
-#| fig-cap: Flow diagram of the approach used. EDA is first fitted on the reference (current dataset) providing estimates of biomass per year and EMU. Then, the statistical models are used to simulate random datasets of different sizes and EDA is fitted on each of those surrogate datasets. The resulting biomass estimates are compared to the reference (control) estimates.
-#| echo: false
-#| message: false
-#| warning: false
-#| error: false
-#|  
-knitr::include_graphics("schema.png")
+knitr::include_graphics("diagram.drawio.svg")
 ```
+
+::: {custom-style="Figure caption"}
+**`r run_bookmark("fig-approach", runs_fig)`.** Flow diagram of the
+approach used. EDA is first fitted on the reference dataset from the
+Sudoang project and provides estimates of abundance per year and EMU.
+Then, the statistical models are used to simulate 100 random surrogate
+datasets of different sizes and with different sampling design EDA is
+fitted on each of those surrogate datasets. The resulting abundance
+estimates are compared to the reference (control) estimates.
+:::
+
+We repeated the exercise with 5 levels of sampling effort: 20, 40, 60,
+80 and 100 fishing operations per EMU and year, with 100 replicates per
+level of fishing effort to account for the intrinsic stochastic of
+random sampling design.
+
+Since distance to the sea is an important driver of eel abundance
+[@ibbotson2002], we also repeated the exercise with a stratified
+sampling design. In each EMU, reaches were separated in 5 strata based
+on their distance to the sea outlet (strata 1 including the 20 % reaches
+closest to the sea, strata the next 20 reaches etc.). Then, surrogate
+data were generated using the same approach except that the sampling
+effort was first distributed among strata.
 
 ## Comparison of surrogate estimation and reference estimations
 
-The surrogate estimators were then compared to the reference estimators to assess the reliability of those estimations. More precisely, we computed correlation coefficients for each EMU between yearly reference estimations and yearly surrogate estimations.
+The surrogate estimators were then compared to the reference estimators
+to assess the accuracy of those estimations. We computed for each
+surrogate dataset to indicators:
 
-The operation was carried out with 20, 40, 60, 80 and 100 fishing operations per year and EMU and with a strategy in which fishing operation are carried out using a random sampling design (i.e. reaches in which electrofishing data are simulated are randomly picked) or a stratified sampling based on the Strahler rank [@strahler1957] to account for the diversity of reach types in the network. For each combination of number of fishing operations and sampling strategy, 100 replicates were generated to account for the observation errors.
+- $C_{region,j}$: the Pearson correlation coefficient between
+  $\left \lbrace \bar N_{region,1990}, ... , \bar N_{region,2018} \right \rbrace$
+  and
+  $\left \lbrace Q50_{j,region,1990}, ... ,Q50_{j,region,2018}\right \rbrace$
+  with $Q50{s,region,y}$ the quantile 50% of the prediction in $region$
+  and year $y$ for surrogate dataset $j$. The indicator quantifies
+  whether the surrogate dataset is enough to accurately inform on the
+  abundance temporal trend
+
+- $G_{region,j}$ the number of years of the surrogate data set $j$ for
+  which $Q90_{j,region,y} \ge \bar N_{region,y} \ge Q10_{j,region,y}$.
+  The indicator quantifies the accuracy of the absolute value estimates.
+
+To check whether the sampling effort improves the indicators, we carried
+out Kruskall-Wallis tests [a non parametric test based on ranks that
+compares the distribution between different groups of values -
+@kruskal1952] per EMU and sampling design type (random or stratified)
+and Dunn's post-hoc multiple comparison tests [with Holm's adjustment
+for multiple comparisons, @dunn1964]to check whether the distribution of
+the indicators were significantly different among sample sizes and
+different from the indicators with 100 samples per year and EMU.
 
 # Results
-## Simulated datasets
-500 datasets were simulated, with different number of fishing operations per year and EMU, and two different strategies. Since both EDA includes a presence-absence model and a model for positive values, the simulated datasets also included zero [@fig-maps].
+
+## Effect of sample size
+
+EDA fits on surrogate datasets were generally able to depict the general
+trends whatever the size of the sample size
+(`r run_reference("fig-trend")`). However, the accuracy appears to
+improve with larger sample sizes, as indicated by the reduction of the
+ribbon width in `r run_reference("fig-trend")` or by the more limited
+number of outliers in the correlation distribution plots. In both cases,
+the effect of the sampling design is not obvious.
 
 ```{r}
-#| label: fig-maps
-#| fig-cap: Examples of simulated dataset for year 1998 with 20 electrofishing operation (top panel) and 60 electrofishing operations (bottom panel) per year and EMU. The colors indicate the simulated density of eel.
-#| echo: false
-#| message: false
-#| warning: false
-#| error: false
-
-knitr::include_graphics("simulated_maps.png")
+knitr::include_graphics("trends.svg")
 ```
 
-## Quality of biomass estimates
-@fig-correlations shows that estimations of EDA on surrogate datasets capture the temporal trends of the control experiment, even though confidence intervals decrease with sample sizes.
+::: {custom-style="Figure caption"}
+**`r run_bookmark("fig-trend", runs_fig)`.** Abundance trends per EMU
+(rows) in the baseline (solid black line) and in the surrogate datasets
+(the ribbon stands for the the 95 confidence intervals of
+$Q50_{j,region,year}$), with each column standing for a given sample
+size. The colours indicates the type of sampling design.
+:::
 
 ```{r}
-#| label: fig-correlations
-#| fig-cap: Temporal trend of biomass estimated by EDA in EMU Loire (bottom row) and Garonne (top row). The points indicate the biomass estimates on the reference dataset. Ribbons indicate the interval encompassing 95% of estimates from the simulated dataset. The color indicate the sampling strategy and each column stands for a size of simulated datasets.
-#| 
-#| echo: false
-#| message: false
-#| warning: false
-#| error: false
-knitr::include_graphics("trends.png")
-
+knitr::include_graphics("correlation.svg")
 ```
 
+::: {custom-style="Figure caption"}
+**`r run_bookmark("fig-correlation", runs_fig)`.** Distribution of
+$C_{region,j}$ (y-axis) per EMU (panel) depending on sample size
+(x-axis) and sampling design (colors). Values close to 1 indicate a high
+correlations. Points indicate outliers that generally correspond to poor
+fits.
+:::
 
-@fig-figures confirms that whatever the number of fishing operations, EDA fitted on surrogate data provides estimates that are correlated to the reference estimates. However, uncertainty decreases with the number of fishing operations. Despite differences among EMUs, probably related to the specificities of the hydrographic network and of the distribution of eel, the uncertainty remains almost stable in most cases above 60 electrofishing data. Another aspect is that the stratified sampling as implemented here does not necessarily, or even tends to decrease, the accuracy of the estimates. [@figures] also shows that reliability of estimates are variable among EMUs, with for example estimates in FR-Rhon that are less correlated than estimates in FR-Adou.
+Those findings are confirm by the statistical tests
+(`r run_reference("tab-cor")` that confirms that that the larger the
+sample size, the closer the correlation levels are to those obtained
+with 100 samples, and that at 80, there are almost no significant
+differences.
+
+::: {custom-style="Figure caption"}
+**`r run_bookmark("tab-cor", runs_fig)`.** Results of the Dunn's tests
+on the difference of $C_{region,j}$ depending on sample size (column).
+Each column indicates whether the distribrution is statistically
+different (\*\*\*\<0.001, \*\*\<0.01, \*\<0.05, ns not significant) from
+the distribution with a 100 sample size. Each row corresponds to an EMU
+and sampling design.
+:::
 
 ```{r}
-#| label: fig-figures
-#| fig-cap: Distribution of correlation coefficients (y-axis) between 100 surrogate estimations and the reference estimations depending on the number of electrofishing data (x-axis), EMUs (panel) and sampling strategy (colors).
-#| fig-height: 6.3
-#| fig-width: 6.3
-#| echo: false
-#| message: false
-#| warning: false
-#| error: false
-load("eda_simulate2.rdata")
-library(ggplot2)
-library(dplyr)
-
-figure <- ggplot(correlations %>%
-                   mutate(f = ifelse(f=="create_sampling_strahler",
-                                     "strahler",
-                                     "random")), 
-                 aes(x = as.factor(nb),
-                     y = cor,
-                     col = f)) +
-  geom_boxplot() +
-  facet_wrap(~emu) +
-  theme_bw() + 
-  ylab("correlation") + 
-  xlab("nb data per year and EMU") + 
-  scale_color_brewer("sampling strategy", type = "qual")  +
-  coord_cartesian(ylim = c(0.5, 1))
-ggsave("correlation.png", figure, width=16/2.54, height=16/2.54,dpi=300)
-knitr::include_graphics("correlation.png")
-
+load("cor_dun.rdata")
+cor_dunn
 ```
 
-# Conclusions
+The same type of results is observed for $G_{region,j}$ : in most cases
+the baseline value is within the 80 % confidence intervals of the
+surrogate models (`r run_reference("fig-precision")`) and the accuracy
+seem to increase with sample size. However, differences are more limited
+than for the correlation indicators.
 
-This exercise aims at estimating the minimal number of electrofishing operation per year and EMU that would be required to ensure that an EDA like model can estimate a reliable trend per EMU. Results show that at least 60 fishing operations per EMU would be a relevant minimum threshold, well suited in a variety of EMUs that display heterogeneous hydrographic networks and level of abundance. Of course, this estimate was made only in France and care should be taken when extrapolating those results to other situations. Ideally, this exercice should be repeated and adapted locally to define the most relevant sampling effort targets.
+```{r}
+knitr::include_graphics("precision.svg")
+```
 
-At first glance, those figures could seem large. However, as mentioned earlier, electrofishing operations are carried out through a great diversity of monitoring frameworks (e.g. local scientific monitorings, WFD) and that consequently, it does not imply implementing completely new operations. Moreover, this would allows the non-lethal collection of fishes on which biometry data could be collected, that could be used to inform on spatio-temporal patterns in life history traits, an important issue pointed out during the Workshop on the Future of Eel Advice - WKFEA [@ices2021], and question also pointed out during the DIASPARA project. Of course, data on other species could also be collected.
+::: {custom-style="Figure caption"}
+**`r run_bookmark("fig-precision", runs_fig)`.** Distribution of
+$G_{region,j}$ (y-axis) per EMU (panel) depending on sample size
+(x-axis) and sampling design (colors). The dashed lines indicates the
+total number of years.
+:::
 
-Fitting EDA model, or other models, would allow to one of the critical step of the roadmap detailed during the WKFEA [@ices2021]: achieving a spatial assessment of the species that is needed to subsequently to assess non-fishery impacts (e.g. turbin mortality, habitat fragmentation). This was latter promoted in the recent WKSMEEL workshop as an important way forward [@ices2023c]. This is line with the databases on electrofishing data and eel habitat that will be proposed during the DIASPARA project.
+The Dunn's test confirm that the accuracy increases with sample size,
+and that they are no significant differences in accuracy as soon as the
+samples size is higher to 60 samples (\`r run_reference("tab-good")).
 
-Here, we have simulated surrogate data corresponding to multi-pass electrofishing data (a removal method in which a station is fully fished successively at least twice). Multi-pass method are required to compute absolute estimators of density such as the Carle and Strubb estimator [@carle1978]. Of course, additional data could be used [@mateo] and inform on the temporal trend, but would not provide as much information on the absolute levels of abundance.
+::: {custom-style="Figure caption"}
+**`r run_bookmark("tab-good", runs_fig)`.** Results of the Dunn's tests
+on the difference of $G_{region,j}$ depending on sample size (column).
+Each column indicates whether the distribrution is statistically
+different (\*\*\*\<0.001, \*\*\<0.01, \*\<0.05, ns not significant) from
+the distribution with a 100 sample size. Each row corresponds to an EMU
+and sampling design.
+:::
 
-More generally, setting clear and objective sampling target in data collection is often difficult. Simulations / estimations approaches can be a relevant tool to objectively support this definition. This strategy would ensure that the sampling effort is sufficient to produce datasets large enough to meet the requirements of the analysis model. Simulating data proves to be a very suitable method to get a better understanding of biological models, to assess their statistical robustness and validate their properties [@direnzo2023]. This approach could easily be extended to many case studies, including to estimate the number of fish to collect to get reliable estimates of spatio-temporal trends in life history traits.
+```{r}
+load("good_dunn.rdata")
+good_dunn
+```
 
+## Effect of sampling design
 
-# Supplementary material
-The scripts to carry out the analysis are available online at https://github.com/DIASPARAproject/WP2_edatest.
+Graphically, there is no obvious difference between random and
+stratified sampling design (`r run_reference("fig-correlation")` and
+`r run_reference("fig-precision")`). This is confirmed by the Dunn's
+tests in which no significant difference were found between random and
+stratified surrogate datasets, whatever the EMU or sample size.
+
+# Discussion
+
+Sampling design and especially sample sizes, are a critical issue in any
+ecological monitoring network [@herrmann2016; @veiga-malta2018;
+@brashares2005; @garrard2008]. In simple cases, when the surveyed
+population/area is rather homogeneous, simple statistical formula can be
+used to estimate the levels of sampling efforts required to achieved a
+target level of precision [@cochran1977]. However, this is more complex
+in cases of stronger heterogeneities. Stratified survey designs
+[@cochran1977; @bunce1983; @metzger2013] can be seen as way to split
+such a more complex problem into a set of simpler problems. However, in
+the case of eels, given its large distribution area and highly
+heterogeneous habitats use, stratification is not straightfoward. Still,
+there is a need for methods to assess the appropriateness of the
+sampling design and sampling sizes.
+
+In this context, following an approach recently used by @kermorvant2026,
+we used simulations to quantify the accuracy of eel abundance depending
+on different sampling options. The originality of the approach is to
+simulate artificial / surrogate data with a known baseline and then to
+check whether resulting estimates are consistent with the baseline. This
+allows to account for the complexity of the eel distributions and of the
+modelling approach when designing the survey. Using simulations to tune
+sampling design have proved relevant in other situations [@field2005;
+@kermorvant2020; @kermorvant2026]. Here, it is especially adapted since
+EDA, the model used to analyse the data, can also be used to simulate
+surrogate data. This allows to easily and rapidly tests several sample
+size and several sampling designs.
+
+More generally, simulating data proves to be a very suitable method to
+get a better understanding of biological models, to assess their
+statistical robustness and validate their properties [@direnzo2023].
+This approach could easily be extended to many case studies, including
+to estimate the number of fish to collect to get reliable estimates of
+spatio-temporal trends in life history traits.
+
+Results show that with 80 electrofishing data per year and EMU
+distributed among the hydrographic network, EDA is able to estimate
+consistent trend per year and EMU. Interestingly, the figures is rather
+consistent among EMUs. This was not necessarily expected since they
+display different network structures and network structure is a key
+factor of the eel distribution [@briand2022; @ibbotson2002;
+@domange2018]. Of course, this does not mean that this will be the cases
+in any other places across Europe and simulations might need to be
+adpated to local conditions, but it can be seen as a baseline value. At
+first glance, those figures could seem large. However, as mentioned
+earlier, electrofishing operations are carried out through a great
+diversity of monitoring frameworks (e.g. local scientific monitorings,
+WFD) and that consequently, it does not imply implementing completely
+new operations. The inventory made during the Sudoang project shows that
+those amounts were regularly overshot in France [@mateo2026]
+demonstrating the feasability. Moreover, this would allows the
+non-lethal collection of fishes on which biometry data could be
+collected, that could be used to inform on spatio-temporal patterns in
+life history traits, an important issue pointed out during the Workshop
+on the Future of Eel Advice - WKFEA [@ices2021], and question also
+pointed out during the DIASPARA project. Of course, data on other
+species could also be collected.
+
+Here, we do not detect major differences between random and stratified
+sampling. Here, our stratified survey design was based on the distance
+to the sea, a key factor of eel distribution [@ibbotson2002] in the
+network. This could be seen as a case of spatially balanced sampling, a
+type of sampling in which the samples are spreads evenly across the
+study area and has proved to provide more accurate estimates of
+abundance than purely random designs in general [@brown2015;
+@kermorvant2019]. This absence of improvement might also be due to a too
+simple stratification of the hydrographic networks that does not enough
+account for all factors for all covariates affecting eel distribution.
+In that sense, more complex designs might be proposed, for example by
+using probabilistic assignment of samples, and compared to the current
+situations. However, as explained earlier, electrofishing operations are
+implemented in various monitoring programs, each with its own
+objectives, not necessarily primarily targeting (only) eels. In this
+context, the use of electrofishing data is also opportunistic and simple
+sampling design might be required to accommodate the diversity of use.
+
+For simplicity, we have simulated surrogate data corresponding to
+multi-pass electrofishing data [a removal method in which a station is
+fully fished successively at least twice, @pusey1998] . Multi-pass
+method are required to compute absolute estimators of density such as
+the Carle and Strubb estimator [@carle1978]. Of course, additional type
+of electrofishing data could and have been used in EDA [@mateo;
+@briand2022]. Such data inform on the temporal trend, but would not
+provide as much information on the absolute levels of abundance. A
+similar exercise could be made to account for the effect of using a mix
+of electrofishing methods.
+
+Monitoring abundance of eel is a key prerequisite for its correct
+management and for monitoring the progress of EMPs. In this context,
+fitting EDA models, or other models, have been pushed forward has a
+cornerstone the roadmap detailed during the WKFEA workshope [@ices2021].
+Indeed, better describing the spatial distribution of eels within
+hydrographic network is required to (1) compare the abundance among
+regions throughout the distribution area of the population, (2) to
+quantify the effect of local continental anthropogenic pressures such as
+dam or habitat degradation [@ices2022c]. More generally, this step is
+central to achieve a spatial assessment of the species that is needed to
+subsequently to assess non-fishery impacts (e.g. turbin mortality,
+habitat fragmentation) and better inform managers on the impacts of
+different pressures.
 
 # Funding
-This work is part of the DIASPARA project, a research project funded through  an EMFAF Project Grant (call EMFAF-2023-PIA-FisheriesScientificAdvice, Project number: 101155914). EU is not responsible for the content of the project
+
+This work is part of the DIASPARA project, a research project funded
+through an EMFAF Project Grant (call
+EMFAF-2023-PIA-FisheriesScientificAdvice, Project number: 101155914). EU
+is not responsible for the content of the project
 
 # References
